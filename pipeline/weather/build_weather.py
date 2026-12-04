@@ -25,6 +25,18 @@ IMPORTANT (naming gotcha): the two models name their files DIFFERENTLY.
   * ICON-EU:  icon-eu_europe_regular-lat-lon_single-level_<RUN>_<FFF>_<PARAM>.grib2.bz2
               (parameter UPPERCASE, NO "2d_" infix)
 Both live under .../grib/<RR>/<param_lowercase>/ (the directory is always lowercase).
+
+⚠️ UMZUG DES DWD (bemerkt 2026-12-03, ab ca. 03 UTC kam dort nichts mehr dazu):
+Der alte Ort ``.../nwp/<modell>/grib/`` wird nicht mehr gefuellt. Die Laeufe
+liegen jetzt unter
+  .../nwp/v1/m/<modell>/p/<PARAM GROSS>/r/<JJJJ-MM-TTTHH:00>/s/PT<FFF>H00M.grib2
+-- UNGEPACKT (kein .bz2) und NUR NOCH im Dreiecksgitter des Modells
+(``unstructured_grid``), es gibt keine ``regular-lat-lon``-Fassung mehr. Die
+Lage jeder Gitterzelle steht in zwei eigenen Dateien (Parameter CLAT/CLON,
+Stunde 000). Wir laden sie einmal je Lauf und rechnen daraus den Punkt am See
+und den Kartenausschnitt -- der Kartenausschnitt wird dabei auf das bisherige
+0,02°-Rechteckgitter gelegt (naechste Zelle), damit die JSON-Dateien fuer die
+App genau gleich aufgebaut bleiben. Der alte Ort bleibt als Rueckfall drin.
 """
 
 from __future__ import annotations
@@ -55,6 +67,13 @@ LAT = float(os.environ.get("LAKE_LAT", "47.87"))
 LON = float(os.environ.get("LAKE_LON", "12.45"))
 
 BASE_URL = "https://opendata.dwd.de/weather/nwp"
+# Neuer Ort seit dem DWD-Umzug (siehe Kopf der Datei).
+NEU_URL = f"{BASE_URL}/v1/m"
+
+# Kartenausschnitt bei Daten aus dem Dreiecksgitter: auf dieses Rechteckgitter
+# (Grad) legen. 0,02° ist genau das Raster der frueheren ICON-D2-Dateien, die
+# Karte der App sieht also dasselbe Gitter wie vorher.
+KARTE_SCHRITT = 0.02
 
 # ---------------------------------------------------------------------------
 # Wetterkarte der App (Pro): Windgitter statt eines einzelnen Punkts
@@ -210,7 +229,28 @@ def candidate_runs(model: Model, now: dt.datetime,
     return runs
 
 
-def dwd_url(model: Model, run: dt.datetime, param: Param, fhour: int) -> str:
+# Welcher Ort fuer den gewaehlten Lauf gilt ("neu" oder "alt") und das
+# Zellgitter dazu -- beides setzt pick_run je Modell.
+_QUELLE: Dict[str, str] = {}
+_GITTER: Dict[str, "Gitter"] = {}
+
+
+@dataclasses.dataclass
+class Gitter:
+    """Vorberechnete Zellnummern im Dreiecksgitter eines Laufs."""
+    n: int                    # Zahl der Zellen je Datei
+    punkt: int                # Zelle am naechsten zum Seepunkt
+    karte_lat: Optional[np.ndarray] = None   # aufsteigend
+    karte_lon: Optional[np.ndarray] = None   # aufsteigend
+    karte_idx: Optional[np.ndarray] = None   # (ny, nx) Zellnummern
+
+
+def dwd_url(model: Model, run: dt.datetime, param: Param, fhour: int,
+            quelle: Optional[str] = None) -> str:
+    if quelle is None:
+        quelle = _QUELLE.get(model.name, "neu")
+    if quelle == "neu":
+        return dwd_url_neu(model, run, param.eu_suffix, fhour)
     run_stamp = run.strftime("%Y%m%d%H")
     fff = f"{fhour:03d}"
     if model.file_param == "d2":
@@ -224,6 +264,78 @@ def dwd_url(model: Model, run: dt.datetime, param: Param, fhour: int) -> str:
             f"{run_stamp}_{fff}_{param.eu_suffix}.grib2.bz2"
         )
     return f"{BASE_URL}/{model.name}/grib/{run.hour:02d}/{param.key}/{fname}"
+
+
+def dwd_url_neu(model: Model, run: dt.datetime, param_gross: str, fhour: int) -> str:
+    # Der Doppelpunkt im Laufordner steht in den DWD-Listen als %3A.
+    lauf = run.strftime("%Y-%m-%dT%H") + "%3A00"
+    return f"{NEU_URL}/{model.name}/p/{param_gross}/r/{lauf}/s/PT{fhour:03d}H00M.grib2"
+
+
+def lade_feld(url: str) -> Optional[np.ndarray]:
+    """Eine Datei des Dreiecksgitters laden -> flaches Feld (erste Stufe)."""
+    raw = download_grib(url)
+    if raw is None:
+        return None
+    with tempfile.NamedTemporaryFile(suffix=".grib2", delete=False) as tmp:
+        tmp.write(raw)
+        pfad = tmp.name
+    try:
+        ds = xr.open_dataset(pfad, engine="cfgrib", backend_kwargs={"indexpath": ""})
+        namen = list(ds.data_vars)
+        if not namen:
+            return None
+        return np.asarray(ds[namen[0]].values, dtype=float).reshape(-1)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Gitterdatei nicht lesbar (%s): %s", os.path.basename(url), exc)
+        return None
+    finally:
+        try:
+            os.unlink(pfad)
+        except OSError:
+            pass
+
+
+def baue_gitter(model: Model, run: dt.datetime) -> Optional[Gitter]:
+    """Zellkoordinaten (CLAT/CLON) laden und Punkt + Kartenausschnitt vorberechnen."""
+    clat = lade_feld(dwd_url_neu(model, run, "CLAT", 0))
+    clon = lade_feld(dwd_url_neu(model, run, "CLON", 0))
+    if clat is None or clon is None or clat.shape != clon.shape:
+        log.error("[%s] Zellkoordinaten (CLAT/CLON) fuer %s nicht ladbar",
+                  model.name, run.strftime("%Y-%m-%d %H:00"))
+        return None
+    # Sicherheitsnetz: falls der DWD einmal Bogenmass liefert.
+    if float(np.nanmax(np.abs(clat))) <= math.pi / 2 + 1e-6:
+        clat, clon = np.degrees(clat), np.degrees(clon)
+    clon = np.where(clon > 180.0, clon - 360.0, clon)
+    coslat = math.cos(math.radians(LAT))
+
+    def naechste(lat: np.ndarray, lon: np.ndarray, kandidaten: np.ndarray) -> np.ndarray:
+        """Je Zielpunkt die naechste Zelle unter ``kandidaten``."""
+        d = ((clat[kandidaten][None, :] - lat[:, None]) ** 2
+             + ((clon[kandidaten][None, :] - lon[:, None]) * coslat) ** 2)
+        return kandidaten[np.argmin(d, axis=1)]
+
+    alle = np.arange(clat.size)
+    punkt = int(naechste(np.array([LAT]), np.array([LON]), alle)[0])
+    g = Gitter(n=int(clat.size), punkt=punkt)
+    log.info("[%s] Seepunkt -> Zelle %d (%.3f N, %.3f E)", model.name, punkt,
+             clat[punkt], clon[punkt])
+
+    box = karte_box()
+    if box is not None and model is ICON_D2:
+        rand = 0.1
+        nahe = np.where((clon >= box[0] - rand) & (clon <= box[2] + rand)
+                        & (clat >= box[1] - rand) & (clat <= box[3] + rand))[0]
+        lon_ax = np.arange(math.ceil(box[0] / KARTE_SCHRITT - 1e-9),
+                           math.floor(box[2] / KARTE_SCHRITT + 1e-9) + 1) * KARTE_SCHRITT
+        lat_ax = np.arange(math.ceil(box[1] / KARTE_SCHRITT - 1e-9),
+                           math.floor(box[3] / KARTE_SCHRITT + 1e-9) + 1) * KARTE_SCHRITT
+        if len(nahe) and len(lon_ax) >= 2 and len(lat_ax) >= 2:
+            gy, gx = np.meshgrid(lat_ax, lon_ax, indexing="ij")
+            idx = naechste(gy.reshape(-1), gx.reshape(-1), nahe).reshape(gy.shape)
+            g.karte_lat, g.karte_lon, g.karte_idx = lat_ax, lon_ax, idx
+    return g
 
 
 def url_exists(url: str) -> bool:
@@ -263,11 +375,21 @@ def pick_run(model: Model, now: dt.datetime) -> Optional[dt.datetime]:
     """
     probe = next(p for p in PARAMS if p.key == "t_2m")
     for run in candidate_runs(model, now):
-        url = dwd_url(model, run, probe, model.probe_hour)
-        if url_exists(url):
+        # Neuer Ort zuerst, der alte nur als Rueckfall (DWD-Umzug 2026-12-03).
+        for quelle in ("neu", "alt"):
+            url = dwd_url(model, run, probe, model.probe_hour, quelle)
+            if not url_exists(url):
+                continue
+            if quelle == "neu":
+                gitter = baue_gitter(model, run)
+                if gitter is None:
+                    continue
+                _GITTER[model.name] = gitter
+            _QUELLE[model.name] = quelle
             age_h = (now - run).total_seconds() / 3600.0
-            log.info("[%s] using run %s UTC (complete: +%dh present, %.1f h old)",
-                     model.name, run.strftime("%Y-%m-%d %H:00"), model.probe_hour, age_h)
+            log.info("[%s] using run %s UTC from %s location (complete: +%dh present, "
+                     "%.1f h old)", model.name, run.strftime("%Y-%m-%d %H:00"),
+                     quelle, model.probe_hour, age_h)
             return run
         log.info("[%s] run %s still publishing (no +%dh yet), trying older",
                  model.name, run.strftime("%H:00"), model.probe_hour)
@@ -287,7 +409,10 @@ def download_grib(url: str) -> Optional[bytes]:
             if r.status_code == 404:
                 return None
             r.raise_for_status()
-            return bz2.decompress(r.content)
+            # Neuer Ort: ungepackt. Alter Ort: .bz2.
+            if url.endswith(".bz2"):
+                return bz2.decompress(r.content)
+            return r.content
         except (requests.RequestException, OSError) as exc:
             log.warning("download attempt %d/%d failed for %s: %s",
                         attempt, DOWNLOAD_RETRIES, os.path.basename(url), exc)
@@ -300,7 +425,8 @@ def value_at_point(grib_bytes: bytes) -> Optional[float]:
 
 
 def lese_grib(grib_bytes: bytes,
-              box: Optional[Tuple[float, float, float, float]]
+              box: Optional[Tuple[float, float, float, float]],
+              gitter: Optional[Gitter] = None,
               ) -> Tuple[Optional[float], Optional[dict]]:
     """Wert am Seepunkt und — wenn ``box`` gesetzt — der Ausschnitt fuer die Karte.
 
@@ -325,6 +451,25 @@ def lese_grib(grib_bytes: bytes,
         if not data_vars:
             return None
         da = ds[data_vars[0]]
+
+        # Neuer DWD-Ort: Dreiecksgitter ohne latitude/longitude-Achsen.
+        if "latitude" not in da.dims:
+            if gitter is None:
+                log.warning("Dreiecksgitter ohne Zellkoordinaten -- nicht lesbar")
+                return None, None
+            # Mehrere Stufen in einer Datei (frueher tot_prec mit vier
+            # Viertelstunden): die ERSTE zaehlt -- die volle Stunde.
+            flach = np.asarray(da.values, dtype=float).reshape(-1, gitter.n)[0]
+            val = float(flach[gitter.punkt])
+            punkt = val if math.isfinite(val) else None
+            ausschnitt = None
+            if box is not None and gitter.karte_idx is not None:
+                ausschnitt = {
+                    "lat": gitter.karte_lat,
+                    "lon": gitter.karte_lon,
+                    "werte": flach[gitter.karte_idx],
+                }
+            return punkt, ausschnitt
 
         lats = ds["latitude"].values
         lons = ds["longitude"].values
@@ -413,7 +558,8 @@ def fetch_param_series(model: Model, run: dt.datetime, param: Param,
                 break
             continue
         consecutive_misses = 0
-        val, ausschnitt = lese_grib(raw, box)
+        val, ausschnitt = lese_grib(raw, box, _GITTER.get(model.name)
+                                    if _QUELLE.get(model.name) == "neu" else None)
         if val is not None:
             series[fh] = val
         if boxen is not None and ausschnitt is not None:

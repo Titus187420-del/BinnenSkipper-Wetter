@@ -116,7 +116,24 @@ After a successful run the files are reachable at:
    value at the grid point **nearest** to Lake Chiemsee.
 4. **Converts & assembles** `current`, `hourly`, and `daily`.
 
-### DWD file-name patterns targeted
+### ⚠️ DWD-Umzug (seit 2026-12-03): neuer Ort zuerst
+
+Der alte Ort `.../nwp/<modell>/grib/` wird nicht mehr gefüllt. Das Skript
+liest zuerst den neuen Ort und nur als Rückfall den alten:
+
+```
+https://opendata.dwd.de/weather/nwp/v1/m/<modell>/p/<PARAM_UPPER>/r/<YYYY-MM-DD>T<HH>%3A00/s/PT<FFF>H00M.grib2
+```
+
+- ungepackt (kein `.bz2`), eine Stufe je Datei
+- **nur noch im Dreiecksgitter** des Modells; die Lage der Zellen kommt aus
+  `CLAT`/`CLON` (Stunde `000`) und wird einmal je Lauf geladen
+- Seepunkt = nächste Zelle; der Kartenausschnitt wird auf das bisherige
+  0,02°-Rechteckgitter gelegt, die JSON-Dateien bleiben also gleich aufgebaut
+
+Der Abschnitt unten beschreibt den **alten** Ort (Rückfall).
+
+### DWD file-name patterns targeted (alter Ort)
 
 Both models live under `.../grib/<RR>/<param_lowercase>/` where `<RR>` is the
 run hour (`00`, `03`, … `21`). The **file names differ between models** — this

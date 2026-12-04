@@ -57,7 +57,11 @@ jobs:
     runs-on: ubuntu-24.04
     # Vorhersage bauen ~8 min, Hochladen bis zu ~14 min Wiederholungen
     # (upload_ftps.py), dazu die Gegenprobe.
-    timeout-minutes: 38
+    # 04.12.2026 auf 100 angehoben: Seit dem DWD-Umzug (v1/m, Dreiecksgitter)
+    # sind die Dateien groesser, und der DWD liefert seit 02.12. zeitweise
+    # langsam (lokaler Probelauf Chiemsee: 80 min). Laeufe alle 3 h, also
+    # keine Ueberschneidung.
+    timeout-minutes: 100
     strategy:
       # ⚠️ fail-fast aus: Ein See, für den der DWD seinen Modelllauf noch nicht
       # fertig veröffentlicht hat, darf die anderen vier nicht mit abbrechen.
