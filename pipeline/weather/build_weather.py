@@ -51,6 +51,7 @@ import math
 import os
 import sys
 import tempfile
+import time
 from typing import Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
@@ -192,7 +193,11 @@ MODELS = [ICON_D2, ICON_EU]
 SESSION = requests.Session()
 SESSION.headers.update({"User-Agent": "chiemsee-skipper-weather-pipeline/1.0 (+github)"})
 HTTP_TIMEOUT = 60          # seconds per request
-DOWNLOAD_RETRIES = 3
+DOWNLOAD_RETRIES = 4
+# Wartezeit vor dem n-ten Wiederholversuch: n * DOWNLOAD_PAUSE Sekunden.
+# ⚠️ Seit dem DWD-Umzug (Dez. 2026) bricht opendata.dwd.de zeitweise Verbindungen
+# ab. Sofort nochmal zu fragen trifft meist dieselbe Stoerung; kurz warten hilft.
+DOWNLOAD_PAUSE = 10
 
 log = logging.getLogger("build_weather")
 
@@ -339,21 +344,27 @@ def baue_gitter(model: Model, run: dt.datetime) -> Optional[Gitter]:
 
 
 def url_exists(url: str) -> bool:
-    try:
-        r = SESSION.head(url, timeout=HTTP_TIMEOUT, allow_redirects=True)
-        if r.status_code == 200:
-            return True
-        # Some mirrors dislike HEAD; fall back to a tiny ranged GET.
-        if r.status_code in (403, 405):
-            r = SESSION.get(url, timeout=HTTP_TIMEOUT, stream=True,
-                            headers={"Range": "bytes=0-0"})
-            ok = r.status_code in (200, 206)
-            r.close()
-            return ok
-        return False
-    except requests.RequestException as exc:
-        log.debug("HEAD failed for %s: %s", url, exc)
-        return False
+    # ⚠️ Bricht der Abruf ab (nicht: "Datei fehlt"), einmal nachfragen. Sonst
+    # gilt ein fertiger DWD-Lauf wegen einer Netzstoerung als unvollstaendig,
+    # und der Ablauf faellt auf einen aelteren Lauf zurueck.
+    for versuch in (1, 2):
+        try:
+            r = SESSION.head(url, timeout=HTTP_TIMEOUT, allow_redirects=True)
+            if r.status_code == 200:
+                return True
+            # Some mirrors dislike HEAD; fall back to a tiny ranged GET.
+            if r.status_code in (403, 405):
+                r = SESSION.get(url, timeout=HTTP_TIMEOUT, stream=True,
+                                headers={"Range": "bytes=0-0"})
+                ok = r.status_code in (200, 206)
+                r.close()
+                return ok
+            return False
+        except requests.RequestException as exc:
+            log.debug("HEAD failed (%d/2) for %s: %s", versuch, url, exc)
+            if versuch == 1:
+                time.sleep(DOWNLOAD_PAUSE)
+    return False
 
 
 def pick_run(model: Model, now: dt.datetime) -> Optional[dt.datetime]:
@@ -416,6 +427,8 @@ def download_grib(url: str) -> Optional[bytes]:
         except (requests.RequestException, OSError) as exc:
             log.warning("download attempt %d/%d failed for %s: %s",
                         attempt, DOWNLOAD_RETRIES, os.path.basename(url), exc)
+            if attempt < DOWNLOAD_RETRIES:
+                time.sleep(attempt * DOWNLOAD_PAUSE)
     return None
 
 

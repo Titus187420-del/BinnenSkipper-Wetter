@@ -28,10 +28,29 @@ Deshalb bekommt dieses Skript ALLE Adressen und prüft jede einzeln. Es bricht
 nicht beim ersten Fehler ab, sondern nennt am Ende jede betroffene Datei — sonst
 verdeckt das erste Problem das zweite.
 
-Aufruf:
-    python pruefe_veroeffentlicht.py <adresse> [<adresse> ...] [--minuten N]
+⚠️ "FRISCH" HEISST: AUS DIESEM LAUF — nicht "jünger als 30 Minuten".
 
-Rückgabe: 0 wenn ALLE frisch sind, sonst 1 (mit Begründung auf der Ausgabe).
+Bis zum 2026-12-09 galt eine feste Grenze von 30 Minuten. `updated` ist aber
+der START des Baus, nicht das Ende. Seit dem DWD-Umzug (Dez. 2026) liefert der
+DWD zeitweise langsam, ein See braucht dann 30–90 Minuten — und die Gegenprobe
+meldete die gerade hochgeladene Datei als "ALT". Mehrmals täglich rote Läufe
+und Fehlermails, obwohl alles stimmte. Deshalb bekommt der Ablauf die
+Startzeit des Laufs (`--seit`): Alles, was danach geschrieben wurde, ist frisch.
+
+⚠️ NUR ROT, WENN DIE APP WIRKLICH ALTE DATEN BEKÄME (`--warnen-bis-stunden`).
+
+Ist eine Datei NICHT aus diesem Lauf (DWD zu langsam, Modell übersprungen,
+Upload gescheitert), aber jünger als N Stunden, ist das eine WARNUNG: gelber
+Hinweis im Protokoll, Lauf bleibt grün. Erst wenn sie älter ist (bei 9 h: drei
+verpasste Läufe hintereinander) oder gar nicht abrufbar, wird der Lauf rot. Ein
+falscher Zielpfad fällt damit spätestens nach N Stunden auf — und bis dahin
+bei jedem Lauf als Warnung.
+
+Aufruf:
+    python pruefe_veroeffentlicht.py <adresse> [<adresse> ...]
+        [--minuten N | --seit <ISO-Zeit>] [--warnen-bis-stunden H]
+
+Rückgabe: 0 wenn ALLE frisch sind (oder nur Warnungen), sonst 1.
 """
 import json
 import sys
@@ -41,8 +60,14 @@ from datetime import datetime, timezone
 STANDARD_MAX_ALTER_MIN = 30
 
 
-def pruefe(adresse: str, max_alter: float) -> bool:
-    """True, wenn unter dieser Adresse eine frisch geschriebene Datei liegt."""
+# Spielraum für Uhrabweichungen zwischen Runner und Startzeit-Stempel.
+SEIT_SPIELRAUM_MIN = 5
+
+
+def pruefe(adresse: str, max_alter: float, seit: datetime | None = None,
+           warnen_bis_h: float | None = None) -> bool:
+    """True, wenn unter dieser Adresse eine frisch geschriebene Datei liegt
+    (oder eine nur leicht veraltete, wenn ``warnen_bis_h`` gesetzt ist)."""
     try:
         with urllib.request.urlopen(adresse, timeout=30) as antwort:
             daten = json.load(antwort)
@@ -73,7 +98,18 @@ def pruefe(adresse: str, max_alter: float) -> bool:
         return False
 
     alter_min = (datetime.now(timezone.utc) - zeitpunkt).total_seconds() / 60
-    if alter_min > max_alter:
+    if seit is not None:
+        alt = (seit - zeitpunkt).total_seconds() / 60 > SEIT_SPIELRAUM_MIN
+    else:
+        alt = alter_min > max_alter
+    if alt and warnen_bis_h is not None and alter_min <= warnen_bis_h * 60:
+        # GitHub zeigt "::warning::" als gelben Hinweis am Lauf, ohne ihn rot zu machen.
+        print(f"::warning::{adresse} ist nicht aus diesem Lauf "
+              f"(geschrieben {geschrieben}, vor {alter_min:.0f} Minuten). "
+              f"Noch unter {warnen_bis_h:g} h, die App nutzt sie weiter. "
+              "Grund steht weiter oben im Protokoll unter '=== <modell> ==='.")
+        return True
+    if alt:
         print(f"    FEHLER: Unter {adresse} liegt eine ALTE Datei.")
         print(f"    Geschrieben {geschrieben} — das ist {alter_min:.0f} Minuten her.")
         print("    Zwei mögliche Ursachen, beide ernst:")
@@ -98,10 +134,24 @@ def pruefe(adresse: str, max_alter: float) -> bool:
 def main() -> int:
     adressen: list[str] = []
     max_alter = STANDARD_MAX_ALTER_MIN
+    seit: datetime | None = None
+    warnen_bis_h: float | None = None
     rest = list(sys.argv[1:])
     while rest:
         arg = rest.pop(0)
-        if arg == "--minuten":
+        if arg == "--seit":
+            try:
+                seit = datetime.fromisoformat(rest.pop(0).replace("Z", "+00:00"))
+            except (IndexError, ValueError):
+                print("    FEHLER: --seit erwartet eine ISO-Zeit, z. B. 2026-12-09T01:40:00Z")
+                return 1
+        elif arg == "--warnen-bis-stunden":
+            try:
+                warnen_bis_h = float(rest.pop(0))
+            except (IndexError, ValueError):
+                print("    FEHLER: --warnen-bis-stunden erwartet eine Zahl")
+                return 1
+        elif arg == "--minuten":
             if not rest:
                 print("    FEHLER: --minuten ohne Zahl")
                 return 1
@@ -119,7 +169,7 @@ def main() -> int:
 
     # Bewusst KEIN Abbruch beim ersten Fehler: sonst verdeckt ein kaputtes
     # Modell das andere und man repariert zweimal statt einmal.
-    fehlend = [a for a in adressen if not pruefe(a, max_alter)]
+    fehlend = [a for a in adressen if not pruefe(a, max_alter, seit, warnen_bis_h)]
 
     if fehlend:
         print(f"    {len(fehlend)} von {len(adressen)} Dateien sind NICHT aktuell:")

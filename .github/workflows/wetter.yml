@@ -135,7 +135,18 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r pipeline/weather/requirements.txt
 
+      # Startzeit fuer die Gegenprobe: Jede Datei, die danach geschrieben wurde,
+      # stammt aus DIESEM Lauf (siehe pruefe_veroeffentlicht.py, --seit).
+      - name: Startzeit merken
+        run: echo "LAUF_START=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+
+      # ⚠️ Eigene Zeitgrenze + continue-on-error (09.12.2026): Haengt der DWD,
+      # soll nicht der ganze Auftrag am 100-Minuten-Limit abbrechen (rot, nichts
+      # hochgeladen), sondern weiterlaufen: Was fertig ist, wird hochgeladen,
+      # und die Gegenprobe entscheidet, ob die App wirklich alte Daten bekaeme.
       - name: Vorhersage bauen
+        timeout-minutes: 75
+        continue-on-error: true
         env:
           LAKE_LAT: ${{ matrix.lat }}
           LAKE_LON: ${{ matrix.lon }}
@@ -157,6 +168,10 @@ jobs:
         run: python pipeline/weather/build_messung.py
 
       - name: Auf den Webspace laden (FTPS zu ALL-INKL)
+        # Nur wenn etwas gebaut wurde; ein Fehlschlag hier macht den Lauf nicht
+        # sofort rot -- die Gegenprobe meldet es, sobald die Daten zu alt werden.
+        if: hashFiles('dist/*.json') != ''
+        continue-on-error: true
         # huggie.de liegt seit 25.10.2026 nur noch bei ALL-INKL (FTPS, upload_ftps.py, nur
         # Standardbibliothek). Der frühere SFTP-Upload zu Strato ist entfernt.
         env:
@@ -175,9 +190,18 @@ jobs:
       # weil ein einzeln fehlgeschlagenes Modell den Lauf absichtlich nicht rot
       # macht, konnte icon-eu monatelang unbemerkt veralten. In der App war das
       # nicht als Fehler zu erkennen: Sie fällt still auf Bright Sky zurück.
+      #
+      # ⚠️ Seit 09.12.2026: "frisch" = aus diesem Lauf (--seit). Nicht aus diesem
+      # Lauf, aber unter 9 Stunden alt (= hoechstens drei verpasste Laeufe):
+      # gelbe Warnung, Lauf gruen. Rot (und Fehlermail) erst darueber oder wenn
+      # eine Datei gar nicht abrufbar ist. Grund: Der DWD liefert seit dem
+      # Umzug zeitweise langsam; jeder langsame See machte sonst eine Fehlermail,
+      # obwohl die App noch gute Daten hatte.
       - name: Gegenprobe über die öffentlichen Adressen
+        if: always()
         run: |
           python pipeline/weather/pruefe_veroeffentlicht.py \
+            --seit "$LAUF_START" --warnen-bis-stunden 9 \
             "https://www.huggie.de/binnenskipper/${{ matrix.ziel }}/icon-d2.json" \
             "https://www.huggie.de/binnenskipper/${{ matrix.ziel }}/icon-eu.json" \
             "https://www.huggie.de/binnenskipper/${{ matrix.ziel }}/wind-karte.json"
