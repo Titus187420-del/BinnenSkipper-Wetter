@@ -55,13 +55,11 @@ jobs:
     # ecCodes-Pakete anders heissen — dann fiele die Vorhersage fuer alle fuenf
     # Seen aus. Umstellen erst nach einem Probelauf auf 26.04.
     runs-on: ubuntu-24.04
-    # Vorhersage bauen ~8 min, Hochladen bis zu ~14 min Wiederholungen
-    # (upload_ftps.py), dazu die Gegenprobe.
-    # 04.12.2026 auf 100 angehoben: Seit dem DWD-Umzug (v1/m, Dreiecksgitter)
-    # sind die Dateien groesser, und der DWD liefert seit 02.12. zeitweise
-    # langsam (lokaler Probelauf Chiemsee: 80 min). Laeufe alle 3 h, also
-    # keine Ueberschneidung.
-    timeout-minutes: 100
+    # Gesamtgrenze (11.12.2026: 110 Minuten) = Einrichtung ~3 + ICON-D2
+    # hoechstens 35 + ICON-EU hoechstens 45 + Hochladen hoechstens ~15
+    # (Wiederholungen in upload_ftps.py) + Gegenprobe. Laeufe alle 3 h, also
+    # keine Ueberschneidung. Normal ist ein See in 4-6 Minuten fertig.
+    timeout-minutes: 110
     strategy:
       # ⚠️ fail-fast aus: Ein See, für den der DWD seinen Modelllauf noch nicht
       # fertig veröffentlicht hat, darf die anderen vier nicht mit abbrechen.
@@ -141,11 +139,15 @@ jobs:
         run: echo "LAUF_START=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
 
       # ⚠️ Eigene Zeitgrenze + continue-on-error (09.12.2026): Haengt der DWD,
-      # soll nicht der ganze Auftrag am 100-Minuten-Limit abbrechen (rot, nichts
+      # soll nicht der ganze Auftrag am Gesamtlimit abbrechen (rot, nichts
       # hochgeladen), sondern weiterlaufen: Was fertig ist, wird hochgeladen,
       # und die Gegenprobe entscheidet, ob die App wirklich alte Daten bekaeme.
-      - name: Vorhersage bauen
-        timeout-minutes: 75
+      #
+      # ⚠️ ZWEI Schritte, je Modell einer (11.12.2026, T-386): Vorher baute ein
+      # Schritt erst D2, dann EU. Hing D2, kam EU nie dran -- und icon-eu.json
+      # wurde ueber 9 h alt (Chiemsee 10.12.). Normal dauert jeder 2-5 Minuten.
+      - name: Vorhersage bauen (ICON-D2 + Wetterkarte)
+        timeout-minutes: 35
         continue-on-error: true
         env:
           LAKE_LAT: ${{ matrix.lat }}
@@ -154,6 +156,17 @@ jobs:
           # denselben ICON-D2-Dateien, kein zusaetzlicher Download.
           KARTE_BOX: ${{ matrix.box }}
           WEATHER_OUT_DIR: dist
+          WEATHER_MODELS: icon-d2
+        run: python pipeline/weather/build_weather.py
+
+      - name: Vorhersage bauen (ICON-EU)
+        timeout-minutes: 45
+        continue-on-error: true
+        env:
+          LAKE_LAT: ${{ matrix.lat }}
+          LAKE_LON: ${{ matrix.lon }}
+          WEATHER_OUT_DIR: dist
+          WEATHER_MODELS: icon-eu
         run: python pipeline/weather/build_weather.py
 
       # Messwerte der Station am Hauptdamm — nur am Brombachsee, dort ist es die

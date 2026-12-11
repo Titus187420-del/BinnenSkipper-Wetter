@@ -52,6 +52,7 @@ import os
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
@@ -192,12 +193,22 @@ MODELS = [ICON_D2, ICON_EU]
 # Networking
 SESSION = requests.Session()
 SESSION.headers.update({"User-Agent": "chiemsee-skipper-weather-pipeline/1.0 (+github)"})
+# Mehrere Abrufe gleichzeitig (siehe PARALLEL); der Verbindungsvorrat muss mitwachsen.
+SESSION.mount("https://", requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=16))
 HTTP_TIMEOUT = 60          # seconds per request
 DOWNLOAD_RETRIES = 4
 # Wartezeit vor dem n-ten Wiederholversuch: n * DOWNLOAD_PAUSE Sekunden.
 # ⚠️ Seit dem DWD-Umzug (Dez. 2026) bricht opendata.dwd.de zeitweise Verbindungen
 # ab. Sofort nochmal zu fragen trifft meist dieselbe Stoerung; kurz warten hilft.
 DOWNLOAD_PAUSE = 10
+# ⚠️ Obergrenze fuer EINEN Download insgesamt (11.12.2026, T-386).
+# HTTP_TIMEOUT gilt nur je Lesevorgang: Ein Server, der alle paar Sekunden ein
+# paar Bytes schickt, bricht nie ab. Genau so blieben einzelne Seen 75 Minuten
+# haengen, waehrend dieselben Dateien fuer die anderen Seen in 4 Minuten kamen.
+DOWNLOAD_GESAMT = 120      # Sekunden; eine Datei ist ~1 MB, normal 1-3 s
+# Gleichzeitige Downloads je Feld. Vorher strikt nacheinander: ~390 Dateien
+# fuer ICON-D2, ~740 fuer ICON-EU -- eine langsame Datei hielt alles auf.
+PARALLEL = 8
 
 log = logging.getLogger("build_weather")
 
@@ -416,20 +427,38 @@ def download_grib(url: str) -> Optional[bytes]:
     """Download a .bz2 GRIB2 file and return the decompressed bytes, or None."""
     for attempt in range(1, DOWNLOAD_RETRIES + 1):
         try:
-            r = SESSION.get(url, timeout=HTTP_TIMEOUT)
-            if r.status_code == 404:
+            inhalt = _lade_mit_frist(url)
+            if inhalt is None:
                 return None
-            r.raise_for_status()
             # Neuer Ort: ungepackt. Alter Ort: .bz2.
             if url.endswith(".bz2"):
-                return bz2.decompress(r.content)
-            return r.content
+                return bz2.decompress(inhalt)
+            return inhalt
         except (requests.RequestException, OSError) as exc:
             log.warning("download attempt %d/%d failed for %s: %s",
                         attempt, DOWNLOAD_RETRIES, os.path.basename(url), exc)
             if attempt < DOWNLOAD_RETRIES:
                 time.sleep(attempt * DOWNLOAD_PAUSE)
     return None
+
+
+def _lade_mit_frist(url: str) -> Optional[bytes]:
+    """Eine Datei holen, hoechstens DOWNLOAD_GESAMT Sekunden lang. None bei 404."""
+    beginn = time.monotonic()
+    r = SESSION.get(url, timeout=HTTP_TIMEOUT, stream=True)
+    try:
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        teile = bytearray()
+        for stueck in r.iter_content(chunk_size=64 * 1024):
+            teile += stueck
+            if time.monotonic() - beginn > DOWNLOAD_GESAMT:
+                raise requests.Timeout(
+                    f"Download dauert ueber {DOWNLOAD_GESAMT} s (Server liefert zu langsam)")
+        return bytes(teile)
+    finally:
+        r.close()
 
 
 def value_at_point(grib_bytes: bytes) -> Optional[float]:
@@ -559,9 +588,13 @@ def fetch_param_series(model: Model, run: dt.datetime, param: Param,
     box = karte_box() if boxen is not None else None
     series: Dict[int, float] = {}
     consecutive_misses = 0
-    for fh in hours:
-        url = dwd_url(model, run, param, fh)
-        raw = download_grib(url)
+    hours = list(hours)
+    # Herunterladen nebeneinander, Auswerten (cfgrib) danach der Reihe nach.
+    # Fehlende Stunden (404) kosten kaum Zeit, deshalb werden alle angefragt.
+    with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
+        dateien = list(pool.map(
+            lambda fh: download_grib(dwd_url(model, run, param, fh)), hours))
+    for fh, raw in zip(hours, dateien):
         if raw is None:
             consecutive_misses += 1
             # tot_prec has no hour 000; a single early miss is normal.
@@ -985,7 +1018,17 @@ def main() -> int:
     now = dt.datetime.now(dt.timezone.utc)
     failures = 0
 
-    for model in MODELS:
+    # ⚠️ WEATHER_MODELS (z. B. "icon-d2") baut nur diese Modelle (11.12.2026, T-386).
+    # Der Ablauf baut ICON-D2 und ICON-EU in getrennten Schritten mit eigener
+    # Zeitgrenze: Vorher riss ein haengender D2-Abruf EU mit, weil EU erst nach
+    # D2 drankam -- am Chiemsee wurde icon-eu.json so ueber 9 h alt.
+    wahl = [m.strip() for m in os.environ.get("WEATHER_MODELS", "").split(",") if m.strip()]
+    modelle = [m for m in MODELS if not wahl or m.name in wahl]
+    if not modelle:
+        log.error("WEATHER_MODELS=%s passt zu keinem Modell", ",".join(wahl))
+        return 1
+
+    for model in modelle:
         log.info("=== %s ===", model.name)
         run = pick_run(model, now)
         if run is None:
@@ -1037,11 +1080,11 @@ def main() -> int:
                          len(wk["times"]), wk["grid"]["nx"], wk["grid"]["ny"],
                          os.path.getsize(wk_pfad))
 
-    if failures == len(MODELS):
+    if failures == len(modelle):
         log.error("all models failed -- exiting non-zero")
         return 1
     if failures:
-        log.warning("%d/%d models failed", failures, len(MODELS))
+        log.warning("%d/%d models failed", failures, len(modelle))
         # Partial success is still worth publishing; exit 0 so the good file ships.
     return 0
 
