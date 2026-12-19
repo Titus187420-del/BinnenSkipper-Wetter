@@ -111,6 +111,15 @@ jobs:
             lon: "10.735"
             ziel: wetter/forggensee
             box: "10.56,47.47,10.91,47.77"
+          # Attersee (Oesterreich): ICON-D2 deckt ihn ab (Modellgebiet reicht bis ~20 E).
+          # Keine DWD-Warnzelle, keine Sturmwarnleuchte -> hier nur Wetterdateien.
+          - see: attersee
+            lat: "47.87"
+            lon: "13.539"
+            ziel: wetter/attersee
+            box: "13.36,47.68,13.72,48.07"
+            # UV-Index von TEMIS (KNMI/ESA) statt DWD -- NUR dieser See (Test).
+            uv: temis
 
     steps:
       - name: Auschecken
@@ -179,6 +188,24 @@ jobs:
           MESSUNG_SEE: ${{ matrix.see }}
           WEATHER_OUT_DIR: dist
         run: python pipeline/weather/build_messung.py
+
+      # UV-Index von TEMIS (KNMI/ESA, bei wolkenlosem Himmel) -- NUR fuer Seen mit
+      # "uv: temis" in der Matrix (derzeit attersee). Alle anderen Seen bleiben
+      # beim DWD und laufen hier gar nicht erst. Fehlschlag macht den Lauf nicht
+      # rot: die App faellt dann auf den Zwischenspeicher bzw. einen Strich.
+      - name: UV-Index holen (TEMIS, nur Seen mit uv=temis)
+        if: matrix.uv == 'temis'
+        timeout-minutes: 10
+        continue-on-error: true
+        env:
+          LAKE_LAT: ${{ matrix.lat }}
+          LAKE_LON: ${{ matrix.lon }}
+          WEATHER_OUT_DIR: dist
+        # netCDF4 NUR hier installieren, nicht in requirements.txt: scheitert die
+        # Installation, sollen die anderen Seen davon nichts merken.
+        run: |
+          python -m pip install --quiet "netCDF4>=1.7,<2"
+          python pipeline/weather/build_uv_temis.py
 
       - name: Auf den Webspace laden (FTPS zu ALL-INKL)
         # Nur wenn etwas gebaut wurde; ein Fehlschlag hier macht den Lauf nicht
