@@ -120,6 +120,15 @@ jobs:
             box: "13.36,47.68,13.72,48.07"
             # UV-Index von TEMIS (KNMI/ESA) statt DWD -- NUR dieser See (Test).
             uv: temis
+          # Traunsee (Oberoesterreich, 20.12.2026): wie der Attersee, ICON-D2 deckt ihn ab. Punkt = weather.point,
+          # box = geo.bounds in src/config/lakes/traunsee.ts (muessen EXAKT stimmen). Keine DWD-Warnzelle,
+          # keine Sturmwarnleuchte im Server-Cron -> nur Wetterdateien und UV.
+          - see: traunsee
+            lat: "47.865"
+            lon: "13.79"
+            ziel: wetter/traunsee
+            box: "13.62,47.7,13.96,48.03"
+            uv: temis
 
     steps:
       - name: Auschecken
@@ -190,7 +199,7 @@ jobs:
         run: python pipeline/weather/build_messung.py
 
       # UV-Index von TEMIS (KNMI/ESA, bei wolkenlosem Himmel) -- NUR fuer Seen mit
-      # "uv: temis" in der Matrix (derzeit attersee). Alle anderen Seen bleiben
+      # "uv: temis" in der Matrix (derzeit attersee, traunsee). Alle anderen Seen bleiben
       # beim DWD und laufen hier gar nicht erst. Fehlschlag macht den Lauf nicht
       # rot: die App faellt dann auf den Zwischenspeicher bzw. einen Strich.
       - name: UV-Index holen (TEMIS, nur Seen mit uv=temis)

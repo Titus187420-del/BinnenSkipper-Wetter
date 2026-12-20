@@ -69,6 +69,7 @@ deshalb **relativ dazu** — genau so steht sie in `wetter.yml` unter `ziel:`.
 | Tegernsee | 47.72, 11.745 | `wetter/tegernsee` | `huggie.de/binnenskipper/wetter/tegernsee/` |
 | Großer Brombachsee | 49.132, 10.9272 | `wetter/brombachsee` | `huggie.de/binnenskipper/wetter/brombachsee/` |
 | Attersee (AT) | 47.87, 13.539 | `wetter/attersee` | `huggie.de/binnenskipper/wetter/attersee/` |
+| Traunsee (AT) | 47.865, 13.79 | `wetter/traunsee` | `huggie.de/binnenskipper/wetter/traunsee/` |
 
 ⚠️ **Nicht `binnenskipper/wetter/<see>` eintragen.** Der Zugang startet bereits
 dort; der Pfad würde sich verdoppeln und die Dateien landeten in
