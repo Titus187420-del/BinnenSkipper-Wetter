@@ -64,6 +64,8 @@ jobs:
       # ⚠️ fail-fast aus: Ein See, für den der DWD seinen Modelllauf noch nicht
       # fertig veröffentlicht hat, darf die anderen vier nicht mit abbrechen.
       fail-fast: false
+      # Hoechstens acht Seen zugleich, damit der Webspace nicht 17 Anmeldungen auf einmal bekommt.
+      max-parallel: 8
       matrix:
         include:
           # ⚠️ Koordinaten EXAKT aus src/config/lakes/<see>.ts (LAKE.weather.point).
@@ -138,6 +140,57 @@ jobs:
             ziel: wetter/mondsee
             box: "13.2,47.68,13.59,47.97"
             uv: temis
+          # wolfgangsee (Salzburg/Oberoesterreich): Punkt = weather.point, box = geo.bounds in src/config/lakes/wolfgangsee.ts (muessen EXAKT stimmen).
+          - see: wolfgangsee
+            lat: "47.74"
+            lon: "13.43"
+            ziel: wetter/wolfgangsee
+            box: "13.22,47.6,13.63,47.89"
+            uv: temis
+          # woerthersee (Kaernten): Punkt = weather.point, box = geo.bounds in src/config/lakes/woerthersee.ts (muessen EXAKT stimmen).
+          - see: woerthersee
+            lat: "46.62"
+            lon: "14.15"
+            ziel: wetter/woerthersee
+            box: "13.91,46.45,14.39,46.79"
+            uv: temis
+          # neusiedlersee (Burgenland): Punkt = weather.point, box = geo.bounds in src/config/lakes/neusiedlersee.ts (muessen EXAKT stimmen).
+          - see: neusiedlersee
+            lat: "47.83"
+            lon: "16.76"
+            ziel: wetter/neusiedlersee
+            box: "16.55,47.57,17.0,48.03"
+            uv: temis
+          # altmuehlsee (Mittelfranken): Punkt = weather.point, box = geo.bounds in src/config/lakes/altmuehlsee.ts (muessen EXAKT stimmen).
+          - see: altmuehlsee
+            lat: "49.1345"
+            lon: "10.7205"
+            ziel: wetter/altmuehlsee
+            box: "10.545,49.0,10.893,49.27"
+          # wagingersee (mit Tachinger See, Oberbayern): Punkt = weather.point, box = geo.bounds in src/config/lakes/wagingersee.ts (muessen EXAKT stimmen).
+          - see: wagingersee
+            lat: "47.945"
+            lon: "12.7725"
+            ziel: wetter/wagingersee
+            box: "12.59,47.8,12.95,48.11"
+          # walchensee (Oberbayern): Punkt = weather.point, box = geo.bounds in src/config/lakes/walchensee.ts (muessen EXAKT stimmen).
+          - see: walchensee
+            lat: "47.593"
+            lon: "11.35"
+            ziel: wetter/walchensee
+            box: "11.165,47.45,11.535,47.74"
+          # schliersee (Oberbayern): Punkt = weather.point, box = geo.bounds in src/config/lakes/schliersee.ts (muessen EXAKT stimmen).
+          - see: schliersee
+            lat: "47.7225"
+            lon: "11.8615"
+            ziel: wetter/schliersee
+            box: "11.71,47.6,12.01,47.85"
+          # seehamersee (Oberbayern): Punkt = weather.point, box = geo.bounds in src/config/lakes/seehamersee.ts (muessen EXAKT stimmen).
+          - see: seehamersee
+            lat: "47.8505"
+            lon: "11.853"
+            ziel: wetter/seehamersee
+            box: "11.7,47.735,12.005,47.965"
 
     steps:
       - name: Auschecken
@@ -208,7 +261,7 @@ jobs:
         run: python pipeline/weather/build_messung.py
 
       # UV-Index von TEMIS (KNMI/ESA, bei wolkenlosem Himmel) -- NUR fuer Seen mit
-      # "uv: temis" in der Matrix (derzeit attersee, traunsee, mondsee). Alle anderen Seen bleiben
+      # "uv: temis" in der Matrix (derzeit die sechs oesterreichischen Seen). Alle anderen Seen bleiben
       # beim DWD und laufen hier gar nicht erst. Fehlschlag macht den Lauf nicht
       # rot: die App faellt dann auf den Zwischenspeicher bzw. einen Strich.
       - name: UV-Index holen (TEMIS, nur Seen mit uv=temis)
