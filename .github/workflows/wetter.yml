@@ -191,6 +191,48 @@ jobs:
             lon: "11.853"
             ziel: wetter/seehamersee
             box: "11.7,47.735,12.005,47.965"
+          # bodensee: Punkt = weather.point, box = geo.bounds in src/config/lakes/bodensee.ts (muessen EXAKT stimmen). Kein UV-Index (TEMIS abgeschaltet 30.12.2026).
+          - see: bodensee
+            lat: "47.605"
+            lon: "9.42"
+            ziel: wetter/bodensee
+            box: "8.7,47.05,9.92,48.22"
+          # zuerichsee: Punkt = weather.point, box = geo.bounds in src/config/lakes/zuerichsee.ts (muessen EXAKT stimmen). Kein UV-Index.
+          - see: zuerichsee
+            lat: "47.263"
+            lon: "8.625"
+            ziel: wetter/zuerichsee
+            box: "8.4,47.02,9.08,47.54"
+          # walensee: Punkt = weather.point, box = geo.bounds in src/config/lakes/walensee.ts (muessen EXAKT stimmen). Kein UV-Index.
+          - see: walensee
+            lat: "47.121"
+            lon: "9.205"
+            ziel: wetter/walensee
+            box: "8.95,46.95,9.45,47.3"
+          # zugersee: Punkt = weather.point, box = geo.bounds in src/config/lakes/zugersee.ts (muessen EXAKT stimmen). Kein UV-Index.
+          - see: zugersee
+            lat: "47.13"
+            lon: "8.485"
+            ziel: wetter/zugersee
+            box: "8.31,46.95,8.67,47.3"
+          # thunersee: Punkt = weather.point, box = geo.bounds in src/config/lakes/thunersee.ts (muessen EXAKT stimmen). Kein UV-Index.
+          - see: thunersee
+            lat: "46.69"
+            lon: "7.716"
+            ziel: wetter/thunersee
+            box: "7.49,46.53,7.97,46.88"
+          # brienzersee: Punkt = weather.point, box = geo.bounds in src/config/lakes/brienzersee.ts (muessen EXAKT stimmen). Kein UV-Index.
+          - see: brienzersee
+            lat: "46.725"
+            lon: "7.967"
+            ziel: wetter/brienzersee
+            box: "7.74,46.56,8.19,46.88"
+          # vierwaldstaettersee: Punkt = weather.point, box = geo.bounds in src/config/lakes/vierwaldstaettersee.ts (muessen EXAKT stimmen). Kein UV-Index.
+          - see: vierwaldstaettersee
+            lat: "46.985"
+            lon: "8.452"
+            ziel: wetter/vierwaldstaettersee
+            box: "8.14,46.76,8.77,47.21"
 
     steps:
       - name: Auschecken
